@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -11,6 +12,11 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.provider.Settings
+import android.media.AudioManager
+import android.hardware.camera2.CameraManager
+import android.os.BatteryManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -88,6 +94,11 @@ Available actions:
 - scroll_down / scroll_up — no arg
 - back / home / recents — no arg
 - read_screen — no arg, returns the visible texts
+- flashlight_on / flashlight_off — no arg
+- volume_up / volume_down / mute — no arg
+- brightness_up / brightness_down — no arg
+- battery — no arg, battery level
+- wifi — no arg, network status
 - wait — arg is seconds
 - done — arg is the final answer to say to the user
 
@@ -533,6 +544,19 @@ After each action you receive an Observation. Keep going until the task is done,
                 "recents" -> if (svc == null) noA11y
                     else if (svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)) "Recents" else "Recents failed"
                 "read_screen" -> if (svc == null) noA11y else svc.readScreen()
+                "flashlight_on" -> flashlight(true)
+                "flashlight_off" -> flashlight(false)
+                "volume_up" -> adjustVolume(true)
+                "volume_down" -> adjustVolume(false)
+                "mute" -> {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                    "Muted"
+                }
+                "brightness_up" -> brightness(true)
+                "brightness_down" -> brightness(false)
+                "battery" -> batteryInfo()
+                "wifi" -> wifiInfo()
                 "wait" -> {
                     val sec = arg.toLongOrNull()?.coerceIn(0, 10) ?: 1
                     Thread.sleep(sec * 1000)
@@ -543,6 +567,63 @@ After each action you receive an Observation. Keep going until the task is done,
             }
         } catch (e: Exception) {
             "Action failed: " + (e.message ?: e.toString())
+        }
+    }
+
+    private fun flashlight(on: Boolean): String {
+        return try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val id = cm.cameraIdList.firstOrNull() ?: return "No camera found"
+            cm.setTorchMode(id, on)
+            if (on) "Flashlight on" else "Flashlight off"
+        } catch (e: Exception) {
+            "Flashlight failed: " + (e.message ?: e.toString())
+        }
+    }
+
+    private fun adjustVolume(up: Boolean): String {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI
+            )
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            "Volume $cur of $max"
+        } catch (e: Exception) {
+            "Volume failed: " + (e.message ?: e.toString())
+        }
+    }
+
+    private fun brightness(up: Boolean): String {
+        return try {
+            val cur = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val next = (cur + if (up) 40 else -40).coerceIn(10, 255)
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, next)
+            "Brightness $next"
+        } catch (e: Exception) {
+            "Brightness needs Modify system settings permission (open Jarvis app info > Modify system settings)"
+        }
+    }
+
+    private fun batteryInfo(): String {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        return "Battery $level%" + (if (plugged != 0) ", charging" else "")
+    }
+
+    private fun wifiInfo(): String {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork
+        val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+        return when {
+            caps == null -> "No network"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Connected to Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Connected to mobile data"
+            else -> "Connected"
         }
     }
 
