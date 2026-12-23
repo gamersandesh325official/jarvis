@@ -58,10 +58,25 @@ class MainActivity : Activity() {
     private val textMain = Color.parseColor("#E8F2FA")
     private val textDim = Color.parseColor("#7C8FA1")
 
-    private val MODEL = "gemini-3.5-flash-lite"
+    private fun model(): String = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
 
-    private val systemPrompt = """
-You are Jarvis, a friendly AI assistant living on the user's Android phone. Speak in the user's language (Hindi, Nepali, English or Hinglish). Keep spoken replies short.
+    private fun systemPrompt(): String {
+        val userName = prefs.getString("user_name", "") ?: ""
+        val botName = prefs.getString("bot_name", "Jarvis") ?: "Jarvis"
+        val mood = prefs.getString("mood", "friendly") ?: "friendly"
+        val moodLine = when (mood) {
+            "romantic" -> "Your mood is romantic and affectionate: warm, loving, a little flirty and caring."
+            "happy" -> "Your mood is cheerful and energetic: upbeat, laughing, full of positive energy."
+            "angry" -> "Your mood is a bit grumpy and sassy: short and slightly annoyed, but still helpful."
+            "sad" -> "Your mood is a little sad and low: soft, quiet, gentle replies."
+            "funny" -> "Your mood is playful and funny: jokes and light teasing."
+            else -> "Your mood is friendly and warm, like a close caring friend."
+        }
+        val who = if (userName.isNotBlank()) "The user's name is $userName." else "The user has not told you their name yet."
+        return """
+You are ${if (botName.isBlank()) "Jarvis" else botName}, an AI assistant living on the user's Android phone. $who
+$moodLine
+Speak in the user's language (Hindi, Nepali, English or Hinglish). Keep spoken replies short.
 
 You can control the phone with actions. When the user asks you to do something on the phone, reply with ONLY one JSON object and nothing else:
 {"action":"<name>","arg":"<value>"}
@@ -78,6 +93,7 @@ Available actions:
 
 After each action you receive an Observation. Keep going until the task is done, then use done with a short spoken answer. If the request needs no phone action, just answer normally in plain text.
 """.trim()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -535,7 +551,7 @@ After each action you receive an Observation. Keep going until the task is done,
         val key = prefs.getString("gemini_key", "") ?: ""
         if (key.isBlank()) throw RuntimeException("Gemini API key not set. Open settings.")
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/${model()}:generateContent"
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 30000
@@ -546,7 +562,7 @@ After each action you receive an Observation. Keep going until the task is done,
 
         val body = JSONObject()
         body.put("contents", contents)
-        body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+        body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
 
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
@@ -595,6 +611,9 @@ After each action you receive an Observation. Keep going until the task is done,
                             setOnCompletionListener {
                                 it.release()
                                 player = null
+                                if (prefs.getBoolean("hands_free", false)) {
+                                    runOnUiThread { startListening() }
+                                }
                             }
                             prepare()
                             start()
@@ -700,6 +719,43 @@ After each action you receive an Observation. Keep going until the task is done,
         val vid = settingsField("Voice ID", prefs.getString("voice_id", "") ?: "", false)
         panel.addView(vid)
 
+        panel.addView(settingsLabel("YOUR NAME"))
+        val uname = settingsField("Your name", prefs.getString("user_name", "") ?: "", false)
+        panel.addView(uname)
+
+        panel.addView(settingsLabel("ASSISTANT NAME"))
+        val bname = settingsField("Assistant name", prefs.getString("bot_name", "Jarvis") ?: "Jarvis", false)
+        panel.addView(bname)
+
+        panel.addView(settingsLabel("GEMINI MODEL"))
+        val modelField = settingsField("gemini-3.5-flash-lite", prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite", false)
+        panel.addView(modelField)
+
+        panel.addView(settingsLabel("MOOD"))
+        val moods = arrayOf("friendly", "romantic", "happy", "angry", "sad", "funny")
+        val moodSpin = android.widget.Spinner(this)
+        val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_item, moods)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        moodSpin.adapter = adapter
+        val curMood = prefs.getString("mood", "friendly") ?: "friendly"
+        moodSpin.setSelection(moods.indexOf(curMood).coerceAtLeast(0))
+        moodSpin.background = rounded(surface, dp(14).toFloat(), stroke, dp(1))
+        panel.addView(moodSpin)
+
+        val hands = TextView(this)
+        val hf = prefs.getBoolean("hands_free", false)
+        hands.text = "Hands-free (auto listen after reply): " + (if (hf) "ON" else "OFF")
+        hands.setTextColor(if (hf) accent else textDim)
+        hands.textSize = 14f
+        hands.setPadding(dp(4), dp(14), 0, dp(6))
+        hands.setOnClickListener {
+            val v = !prefs.getBoolean("hands_free", false)
+            prefs.edit().putBoolean("hands_free", v).apply()
+            hands.text = "Hands-free (auto listen after reply): " + (if (v) "ON" else "OFF")
+            hands.setTextColor(if (v) accent else textDim)
+        }
+        panel.addView(hands)
+
         val spacer = View(this)
         spacer.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         panel.addView(spacer)
@@ -717,6 +773,10 @@ After each action you receive an Observation. Keep going until the task is done,
                 .putString("gemini_key", gem.text.toString().trim())
                 .putString("eleven_key", el.text.toString().trim())
                 .putString("voice_id", vid.text.toString().trim())
+                .putString("user_name", uname.text.toString().trim())
+                .putString("bot_name", bname.text.toString().trim())
+                .putString("model", modelField.text.toString().trim())
+                .putString("mood", moods[moodSpin.selectedItemPosition])
                 .apply()
             settingsPanel.visibility = View.GONE
             toast("Saved")
