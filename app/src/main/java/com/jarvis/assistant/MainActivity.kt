@@ -350,7 +350,6 @@ After each action you receive an Observation. Keep going until the task is done,
         tv.text = text
         tv.textSize = 15.5f
         tv.setTextColor(if (isUser) Color.WHITE else textMain)
-        tv.lineSpacingExtra = dp(2).toFloat()
         tv.setPadding(dp(15), dp(11), dp(15), dp(11))
         if (isUser) {
             tv.background = rounded(Color.parseColor("#124B63"), dp(20).toFloat(), Color.parseColor("#1E7FA6"), dp(1))
@@ -690,15 +689,15 @@ After each action you receive an Observation. Keep going until the task is done,
         panel.addView(sub)
 
         panel.addView(settingsLabel("GEMINI API KEY"))
-        val gem = settingsField("Paste Gemini API key", prefs.getString("gemini_key", ""), true)
+        val gem = settingsField("Paste Gemini API key", prefs.getString("gemini_key", "") ?: "", true)
         panel.addView(gem)
 
         panel.addView(settingsLabel("ELEVENLABS API KEY"))
-        val el = settingsField("Paste ElevenLabs API key", prefs.getString("eleven_key", ""), true)
+        val el = settingsField("Paste ElevenLabs API key", prefs.getString("eleven_key", "") ?: "", true)
         panel.addView(el)
 
         panel.addView(settingsLabel("ELEVENLABS VOICE ID"))
-        val vid = settingsField("Voice ID", prefs.getString("voice_id", ""), false)
+        val vid = settingsField("Voice ID", prefs.getString("voice_id", "") ?: "", false)
         panel.addView(vid)
 
         val spacer = View(this)
