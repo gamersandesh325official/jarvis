@@ -1,20 +1,16 @@
 package com.jarvis.assistant
 
 import android.Manifest
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -25,6 +21,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,66 +32,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-class OrbView(context: Context) : View(context) {
-
-    var tint: Int = Color.parseColor("#3FD8FF")
-    private var pulse = 0f
-
-    private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1800
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        addUpdateListener {
-            pulse = it.animatedValue as Float
-            invalidate()
-        }
-    }
-
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    init {
-        anim.start()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = minOf(cx, cy)
-
-        val a = Color.argb(200, Color.red(tint), Color.green(tint), Color.blue(tint))
-        val b = Color.argb(70, Color.red(tint), Color.green(tint), Color.blue(tint))
-        val c = Color.argb(0, Color.red(tint), Color.green(tint), Color.blue(tint))
-
-        paint.shader = RadialGradient(
-            cx, cy, r * (0.85f + 0.15f * pulse),
-            intArrayOf(a, b, c), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-        )
-        paint.style = Paint.Style.FILL
-        canvas.drawCircle(cx, cy, r, paint)
-
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = r * 0.10f
-        paint.color = tint
-        canvas.drawCircle(cx, cy, r * (0.42f + 0.06f * pulse), paint)
-    }
-
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        anim.cancel()
-    }
-}
-
 class MainActivity : Activity() {
-
-    private lateinit var chatBox: LinearLayout
-    private lateinit var scroll: ScrollView
-    private lateinit var input: EditText
-    private lateinit var micBtn: TextView
-    private lateinit var sendBtn: TextView
-    private lateinit var orb: OrbView
-    private lateinit var statusText: TextView
-    private lateinit var settingsPanel: LinearLayout
 
     private lateinit var prefs: android.content.SharedPreferences
     private val history = ArrayList<Pair<String, String>>()
@@ -102,6 +40,17 @@ class MainActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var busy = false
 
+    private lateinit var root: FrameLayout
+    private lateinit var homeScreen: LinearLayout
+    private lateinit var chatScreen: LinearLayout
+    private lateinit var settingsPanel: LinearLayout
+    private lateinit var chatBox: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var statusText: TextView
+    private lateinit var a11yDot: TextView
+
+    private val bgTop = Color.parseColor("#071019")
     private val bgColor = Color.parseColor("#05080E")
     private val surface = Color.parseColor("#0F1A25")
     private val stroke = Color.parseColor("#1E3142")
@@ -109,113 +58,43 @@ class MainActivity : Activity() {
     private val textMain = Color.parseColor("#E8F2FA")
     private val textDim = Color.parseColor("#7C8FA1")
 
-    private val systemPrompt = "You are Jarvis, a friendly personal AI assistant. Reply in the same language the user speaks (Hindi, Hinglish, Nepali or English). Keep answers short and conversational, because they will be spoken aloud."
-
     private val MODEL = "gemini-3.5-flash-lite"
+
+    private val systemPrompt = """
+You are Jarvis, a friendly AI assistant living on the user's Android phone. Speak in the user's language (Hindi, Nepali, English or Hinglish). Keep spoken replies short.
+
+You can control the phone with actions. When the user asks you to do something on the phone, reply with ONLY one JSON object and nothing else:
+{"action":"<name>","arg":"<value>"}
+
+Available actions:
+- open_app — arg is the app name (youtube, whatsapp, chrome, settings, camera, gmail, instagram, facebook, telegram, maps, photos, play store, calculator, clock, github)
+- click — arg is the exact text or description visible on screen
+- type — arg is the text to type into the focused input field
+- scroll_down / scroll_up — no arg
+- back / home / recents — no arg
+- read_screen — no arg, returns the visible texts
+- wait — arg is seconds
+- done — arg is the final answer to say to the user
+
+After each action you receive an Observation. Keep going until the task is done, then use done with a short spoken answer. If the request needs no phone action, just answer normally in plain text.
+""".trim()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
-        val root = FrameLayout(this)
-        val bg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#071019"), bgColor))
-        root.background = bg
+        root = FrameLayout(this)
+        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(bgTop, bgColor))
 
-        val main = LinearLayout(this)
-        main.orientation = LinearLayout.VERTICAL
-
-        // ---- Header ----
-        val header = LinearLayout(this)
-        header.orientation = LinearLayout.HORIZONTAL
-        header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(18), dp(14), dp(14), dp(10))
-
-        orb = OrbView(this)
-        orb.layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-        header.addView(orb)
-
-        val titleCol = LinearLayout(this)
-        titleCol.orientation = LinearLayout.VERTICAL
-        titleCol.setPadding(dp(12), 0, 0, 0)
-        val title = TextView(this)
-        title.text = "JARVIS"
-        title.setTextColor(accent)
-        title.textSize = 19f
-        title.letterSpacing = 0.22f
-        title.setTypeface(null, Typeface.BOLD)
-        statusText = TextView(this)
-        statusText.text = "online"
-        statusText.setTextColor(textDim)
-        statusText.textSize = 12f
-        titleCol.addView(title)
-        titleCol.addView(statusText)
-        titleCol.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        header.addView(titleCol)
-
-        val gear = TextView(this)
-        gear.text = "⚙"
-        gear.textSize = 20f
-        gear.setTextColor(textDim)
-        gear.gravity = Gravity.CENTER
-        gear.background = oval(Color.parseColor("#101C28"), 0, 0)
-        gear.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-        gear.setOnClickListener { showSettingsScreen() }
-        header.addView(gear)
-        main.addView(header)
-
-        // ---- Chat ----
-        scroll = ScrollView(this)
-        scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        chatBox = LinearLayout(this)
-        chatBox.orientation = LinearLayout.VERTICAL
-        chatBox.setPadding(dp(14), dp(8), dp(14), dp(8))
-        scroll.addView(chatBox)
-        main.addView(scroll)
-
-        // ---- Input bar ----
-        val bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(12), dp(8), dp(12), dp(14))
-
-        input = EditText(this)
-        input.hint = "Message Jarvis..."
-        input.setTextColor(textMain)
-        input.setHintTextColor(textDim)
-        input.textSize = 16f
-        input.background = rounded(surface, dp(24).toFloat(), stroke, dp(1))
-        input.setPadding(dp(18), dp(12), dp(18), dp(12))
-        input.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        input.setSingleLine(false)
-        input.maxLines = 4
-        input.imeOptions = EditorInfo.IME_ACTION_SEND
-        bar.addView(input)
-
-        micBtn = TextView(this)
-        micBtn.text = "🎤"
-        micBtn.textSize = 18f
-        micBtn.gravity = Gravity.CENTER
-        micBtn.background = oval(surface, stroke, dp(1))
-        micBtn.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
-        micBtn.setOnClickListener { startListening() }
-        bar.addView(micBtn)
-
-        sendBtn = TextView(this)
-        sendBtn.text = "➤"
-        sendBtn.textSize = 18f
-        sendBtn.setTextColor(Color.parseColor("#04222E"))
-        sendBtn.gravity = Gravity.CENTER
-        sendBtn.background = oval(accent, 0, 0)
-        sendBtn.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
-        sendBtn.setOnClickListener { sendFromInput() }
-        bar.addView(sendBtn)
-
-        main.addView(bar)
-
-        root.addView(main)
+        homeScreen = buildHomeScreen()
+        chatScreen = buildChatScreen()
         settingsPanel = buildSettingsPanel()
+
+        root.addView(homeScreen)
+        root.addView(chatScreen)
         root.addView(settingsPanel)
+        chatScreen.visibility = View.GONE
+        settingsPanel.visibility = View.GONE
 
         setContentView(root)
 
@@ -223,6 +102,17 @@ class MainActivity : Activity() {
         if (prefs.getString("gemini_key", "").isNullOrBlank()) {
             showSettingsScreen()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshA11yDot()
+    }
+
+    private fun refreshA11yDot() {
+        val on = JarvisAccessibilityService.instance != null
+        a11yDot.text = if (on) "●" else "○"
+        a11yDot.setTextColor(if (on) Color.parseColor("#3CE07C") else textDim)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -246,6 +136,209 @@ class MainActivity : Activity() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
+    // ---------- Home screen ----------
+    private fun buildHomeScreen(): LinearLayout {
+        val screen = LinearLayout(this)
+        screen.orientation = LinearLayout.VERTICAL
+        screen.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
+        top.setPadding(dp(16), dp(14), dp(16), dp(6))
+
+        val gear = TextView(this)
+        gear.text = "⚙"
+        gear.textSize = 20f
+        gear.setTextColor(textDim)
+        gear.gravity = Gravity.CENTER
+        gear.background = oval(surface, stroke, dp(1))
+        gear.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        gear.setOnClickListener { showSettingsScreen() }
+        top.addView(gear)
+
+        val name = TextView(this)
+        name.text = "JARVIS"
+        name.setTextColor(textMain)
+        name.textSize = 20f
+        name.letterSpacing = 0.25f
+        name.setTypeface(null, Typeface.BOLD)
+        name.gravity = Gravity.CENTER
+        name.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        top.addView(name)
+
+        a11yDot = TextView(this)
+        a11yDot.text = "○"
+        a11yDot.textSize = 18f
+        a11yDot.gravity = Gravity.CENTER
+        a11yDot.background = oval(surface, stroke, dp(1))
+        a11yDot.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        a11yDot.setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) {
+                toast("Open Settings > Accessibility manually")
+            }
+        }
+        top.addView(a11yDot)
+        screen.addView(top)
+
+        val avatar = ImageView(this)
+        avatar.setImageResource(R.drawable.avatar)
+        avatar.scaleType = ImageView.ScaleType.FIT_CENTER
+        avatar.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        screen.addView(avatar)
+
+        statusText = TextView(this)
+        statusText.text = "Tap the mic to talk"
+        statusText.setTextColor(textDim)
+        statusText.textSize = 13f
+        statusText.gravity = Gravity.CENTER
+        statusText.setPadding(0, dp(4), 0, dp(10))
+        screen.addView(statusText)
+
+        val bottom = LinearLayout(this)
+        bottom.orientation = LinearLayout.HORIZONTAL
+        bottom.gravity = Gravity.CENTER
+        bottom.setPadding(0, 0, 0, dp(28))
+
+        val cam = TextView(this)
+        cam.text = "📷"
+        cam.textSize = 18f
+        cam.gravity = Gravity.CENTER
+        cam.background = oval(surface, stroke, dp(1))
+        cam.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(20) }
+        cam.setOnClickListener { toast("Camera follow-up coming soon") }
+        bottom.addView(cam)
+
+        val mic = TextView(this)
+        mic.text = "🎤"
+        mic.textSize = 30f
+        mic.gravity = Gravity.CENTER
+        mic.background = oval(Color.parseColor("#16394A"), accent, dp(2))
+        mic.layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
+        mic.setOnClickListener { startListening() }
+        bottom.addView(mic)
+
+        val chatBtn = TextView(this)
+        chatBtn.text = "💬"
+        chatBtn.textSize = 18f
+        chatBtn.gravity = Gravity.CENTER
+        chatBtn.background = oval(surface, stroke, dp(1))
+        chatBtn.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(20) }
+        chatBtn.setOnClickListener { showChatScreen() }
+        bottom.addView(chatBtn)
+
+        screen.addView(bottom)
+        return screen
+    }
+
+    // ---------- Chat screen ----------
+    private fun buildChatScreen(): LinearLayout {
+        val screen = LinearLayout(this)
+        screen.orientation = LinearLayout.VERTICAL
+        screen.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        screen.setBackgroundColor(bgColor)
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(14), dp(14), dp(14), dp(8))
+
+        val back = TextView(this)
+        back.text = "‹"
+        back.textSize = 28f
+        back.setTextColor(textDim)
+        back.gravity = Gravity.CENTER
+        back.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        back.setOnClickListener { showHomeScreen() }
+        header.addView(back)
+
+        val title = TextView(this)
+        title.text = "JARVIS"
+        title.setTextColor(accent)
+        title.textSize = 18f
+        title.letterSpacing = 0.22f
+        title.setTypeface(null, Typeface.BOLD)
+        title.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        header.addView(title)
+
+        val gear = TextView(this)
+        gear.text = "⚙"
+        gear.textSize = 20f
+        gear.setTextColor(textDim)
+        gear.gravity = Gravity.CENTER
+        gear.background = oval(surface, stroke, dp(1))
+        gear.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        gear.setOnClickListener { showSettingsScreen() }
+        header.addView(gear)
+        screen.addView(header)
+
+        scroll = ScrollView(this)
+        scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        chatBox = LinearLayout(this)
+        chatBox.orientation = LinearLayout.VERTICAL
+        chatBox.setPadding(dp(14), dp(8), dp(14), dp(8))
+        scroll.addView(chatBox)
+        screen.addView(scroll)
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(12), dp(8), dp(12), dp(14))
+
+        input = EditText(this)
+        input.hint = "Message Jarvis..."
+        input.setTextColor(textMain)
+        input.setHintTextColor(textDim)
+        input.textSize = 16f
+        input.background = rounded(surface, dp(24).toFloat(), stroke, dp(1))
+        input.setPadding(dp(18), dp(12), dp(18), dp(12))
+        input.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.setSingleLine(false)
+        input.maxLines = 4
+        input.imeOptions = EditorInfo.IME_ACTION_SEND
+        bar.addView(input)
+
+        val micBtn = TextView(this)
+        micBtn.text = "🎤"
+        micBtn.textSize = 18f
+        micBtn.gravity = Gravity.CENTER
+        micBtn.background = oval(surface, stroke, dp(1))
+        micBtn.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
+        micBtn.setOnClickListener { startListening() }
+        bar.addView(micBtn)
+
+        val sendBtn = TextView(this)
+        sendBtn.text = "➤"
+        sendBtn.textSize = 18f
+        sendBtn.setTextColor(Color.parseColor("#04222E"))
+        sendBtn.gravity = Gravity.CENTER
+        sendBtn.background = oval(accent, 0, 0)
+        sendBtn.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
+        sendBtn.setOnClickListener { sendFromInput() }
+        bar.addView(sendBtn)
+
+        screen.addView(bar)
+        return screen
+    }
+
+    private fun showChatScreen() {
+        homeScreen.visibility = View.GONE
+        settingsPanel.visibility = View.GONE
+        chatScreen.visibility = View.VISIBLE
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showHomeScreen() {
+        chatScreen.visibility = View.GONE
+        settingsPanel.visibility = View.GONE
+        homeScreen.visibility = View.VISIBLE
+        refreshA11yDot()
+    }
+
+    // ---------- Bubbles ----------
     private fun addBubble(text: String, isUser: Boolean) {
         val wrapper = LinearLayout(this)
         wrapper.orientation = LinearLayout.HORIZONTAL
@@ -272,39 +365,7 @@ class MainActivity : Activity() {
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun sendFromInput() {
-        val text = input.text.toString().trim()
-        if (text.isEmpty() || busy) return
-        input.setText("")
-        sendToJarvis(text)
-    }
-
-    private fun sendToJarvis(userText: String) {
-        busy = true
-        addBubble(userText, true)
-        val thinking = addLoadingBubble()
-        Thread {
-            var replyText: String? = null
-            var err: String? = null
-            try {
-                replyText = callGemini(userText)
-            } catch (e: Exception) {
-                err = e.message ?: e.toString()
-            }
-            runOnUiThread {
-                thinking.visibility = View.GONE
-                busy = false
-                if (replyText != null) {
-                    addBubble(replyText, false)
-                    speak(replyText)
-                } else {
-                    addBubble("Error: $err", false)
-                }
-            }
-        }.start()
-    }
-
-    private fun addLoadingBubble(): View {
+    private fun addLoadingBubble(): TextView {
         val tv = TextView(this)
         tv.text = "● ● ●"
         tv.setTextColor(accent)
@@ -319,8 +380,159 @@ class MainActivity : Activity() {
         return tv
     }
 
+    private fun sendFromInput() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty() || busy) return
+        input.setText("")
+        sendToJarvis(text)
+    }
+
+    // ---------- Agent loop ----------
+    private fun sendToJarvis(userText: String) {
+        busy = true
+        showChatScreen()
+        addBubble(userText, true)
+        val thinking = addLoadingBubble()
+        Thread {
+            try {
+                val contents = JSONArray()
+                for (m in history) {
+                    val c = JSONObject()
+                    c.put("parts", JSONArray().put(JSONObject().put("text", m.second)))
+                    c.put("role", m.first)
+                    contents.put(c)
+                }
+                val u = JSONObject()
+                u.put("parts", JSONArray().put(JSONObject().put("text", userText)))
+                u.put("role", "user")
+                contents.put(u)
+
+                var finalText: String? = null
+                var steps = 0
+                while (steps < 8) {
+                    steps++
+                    val reply = generateReply(contents)
+                    val cmd = parseCommand(reply)
+                    if (cmd == null) {
+                        finalText = reply
+                        break
+                    }
+                    val action = cmd.optString("action", "")
+                    val arg = cmd.optString("arg", "")
+                    runOnUiThread { thinking.text = "⚙ " + action + (if (arg.isNotEmpty()) " " + arg else "") }
+                    val obs = runAction(action, arg)
+
+                    val mc = JSONObject()
+                    mc.put("role", "model")
+                    mc.put("parts", JSONArray().put(JSONObject().put("text", reply)))
+                    contents.put(mc)
+
+                    val oc = JSONObject()
+                    oc.put("role", "user")
+                    oc.put("parts", JSONArray().put(JSONObject().put("text", "Observation: " + obs)))
+                    contents.put(oc)
+                }
+
+                val answer = finalText ?: "Done."
+                history.add(Pair("user", userText))
+                history.add(Pair("model", answer))
+                if (history.size > 20) {
+                    history.removeAt(0)
+                    history.removeAt(0)
+                }
+                runOnUiThread {
+                    thinking.visibility = View.GONE
+                    busy = false
+                    addBubble(answer, false)
+                    speak(answer)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    thinking.visibility = View.GONE
+                    busy = false
+                    addBubble("Error: " + (e.message ?: e.toString()), false)
+                }
+            }
+        }.start()
+    }
+
+    private fun parseCommand(reply: String): JSONObject? {
+        val start = reply.indexOf('{')
+        val end = reply.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val obj = JSONObject(reply.substring(start, end + 1))
+            if (obj.has("action")) obj else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private val noA11y = "Accessibility is off. Ask the user to open the Jarvis app, tap the circle at the top right, and turn Jarvis Accessibility on."
+
+    private fun appPackage(name: String): String? {
+        val n = name.lowercase().trim()
+        val map = mapOf(
+            "youtube" to "com.google.android.youtube",
+            "whatsapp" to "com.whatsapp",
+            "chrome" to "com.android.chrome",
+            "gmail" to "com.google.android.gm",
+            "maps" to "com.google.android.apps.maps",
+            "instagram" to "com.instagram.android",
+            "facebook" to "com.facebook.katana",
+            "telegram" to "org.telegram.messenger",
+            "settings" to "com.android.settings",
+            "camera" to "com.android.camera",
+            "photos" to "com.google.android.apps.photos",
+            "play store" to "com.android.vending",
+            "clock" to "com.google.android.deskclock",
+            "calculator" to "com.google.android.calculator"
+        )
+        if (map.containsKey(n)) return map[n]
+        for ((k, v) in map) if (n.contains(k)) return v
+        return if (n.contains(".")) n else null
+    }
+
+    private fun runAction(action: String, arg: String): String {
+        val svc = JarvisAccessibilityService.instance
+        return try {
+            when (action) {
+                "open_app" -> {
+                    val pkg = appPackage(arg)
+                    if (pkg == null) "App not found: $arg"
+                    else if (svc == null) noA11y
+                    else if (svc.openApp(this, pkg)) "Opened $arg" else "Could not open $arg"
+                }
+                "click" -> if (svc == null) noA11y
+                    else if (svc.clickText(arg)) "Clicked $arg" else "Nothing with text '$arg' on screen"
+                "type" -> if (svc == null) noA11y
+                    else if (svc.typeText(arg)) "Typed" else "No input field found"
+                "scroll_down" -> if (svc == null) noA11y
+                    else if (svc.scroll(true)) "Scrolled down" else "Nothing to scroll"
+                "scroll_up" -> if (svc == null) noA11y
+                    else if (svc.scroll(false)) "Scrolled up" else "Nothing to scroll"
+                "back" -> if (svc == null) noA11y
+                    else if (svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)) "Back" else "Back failed"
+                "home" -> if (svc == null) noA11y
+                    else if (svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)) "Home" else "Home failed"
+                "recents" -> if (svc == null) noA11y
+                    else if (svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)) "Recents" else "Recents failed"
+                "read_screen" -> if (svc == null) noA11y else svc.readScreen()
+                "wait" -> {
+                    val sec = arg.toLongOrNull()?.coerceIn(0, 10) ?: 1
+                    Thread.sleep(sec * 1000)
+                    "Waited $sec s"
+                }
+                "done" -> arg
+                else -> "Unknown action: $action"
+            }
+        } catch (e: Exception) {
+            "Action failed: " + (e.message ?: e.toString())
+        }
+    }
+
     // ---------- Gemini ----------
-    private fun callGemini(prompt: String): String {
+    private fun generateReply(contents: JSONArray): String {
         val key = prefs.getString("gemini_key", "") ?: ""
         if (key.isBlank()) throw RuntimeException("Gemini API key not set. Open settings.")
 
@@ -333,20 +545,6 @@ class MainActivity : Activity() {
         conn.setRequestProperty("x-goog-api-key", key)
         conn.doOutput = true
 
-        val contents = JSONArray()
-        for (m in history) {
-            val c = JSONObject()
-            val parts = JSONArray()
-            parts.put(JSONObject().put("text", m.second))
-            c.put("parts", parts)
-            c.put("role", m.first)
-            contents.put(c)
-        }
-        val c = JSONObject()
-        c.put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-        c.put("role", "user")
-        contents.put(c)
-
         val body = JSONObject()
         body.put("contents", contents)
         body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
@@ -358,20 +556,12 @@ class MainActivity : Activity() {
         if (code !in 200..299) throw RuntimeException("Gemini error $code: $resp")
 
         val json = JSONObject(resp)
-        val text = json.getJSONArray("candidates")
+        return json.getJSONArray("candidates")
             .getJSONObject(0)
             .getJSONObject("content")
             .getJSONArray("parts")
             .getJSONObject(0)
             .getString("text")
-
-        history.add(Pair("user", prompt))
-        history.add(Pair("model", text))
-        if (history.size > 20) {
-            history.removeAt(0)
-            history.removeAt(0)
-        }
-        return text
     }
 
     // ---------- ElevenLabs ----------
@@ -415,7 +605,6 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
-                // ignore tts errors, text is still shown
             }
         }.start()
     }
@@ -442,8 +631,6 @@ class MainActivity : Activity() {
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         }
-        micBtn.text = "■"
-        orb.tint = Color.parseColor("#FF5A6E")
         statusText.text = "listening..."
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -453,19 +640,13 @@ class MainActivity : Activity() {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 runOnUiThread {
-                    micBtn.text = "🎤"
-                    orb.tint = accent
-                    statusText.text = "online"
+                    statusText.text = "Tap the mic to talk"
                     toast("Could not hear that (error $error)")
                 }
             }
 
             override fun onResults(results: Bundle?) {
-                runOnUiThread {
-                    micBtn.text = "🎤"
-                    orb.tint = accent
-                    statusText.text = "online"
-                }
+                runOnUiThread { statusText.text = "Tap the mic to talk" }
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = list?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) {
@@ -485,7 +666,7 @@ class MainActivity : Activity() {
         recognizer?.startListening(intent)
     }
 
-    // ---------- Settings screen ----------
+    // ---------- Settings ----------
     private fun buildSettingsPanel(): LinearLayout {
         val panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
