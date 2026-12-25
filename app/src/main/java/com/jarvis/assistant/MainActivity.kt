@@ -47,7 +47,8 @@ class MainActivity : Activity() {
     private var busy = false
 
     private lateinit var root: FrameLayout
-    private lateinit var homeScreen: LinearLayout
+    private lateinit var homeScreen: View
+    private lateinit var menuPanel: FrameLayout
     private lateinit var chatScreen: LinearLayout
     private lateinit var settingsPanel: LinearLayout
     private lateinit var chatBox: LinearLayout
@@ -116,12 +117,15 @@ After each action you receive an Observation. Keep going until the task is done,
         homeScreen = buildHomeScreen()
         chatScreen = buildChatScreen()
         settingsPanel = buildSettingsPanel()
+        menuPanel = buildMenuPanel()
 
         root.addView(homeScreen)
         root.addView(chatScreen)
         root.addView(settingsPanel)
+        root.addView(menuPanel)
         chatScreen.visibility = View.GONE
         settingsPanel.visibility = View.GONE
+        menuPanel.visibility = View.GONE
 
         setContentView(root)
 
@@ -164,29 +168,46 @@ After each action you receive an Observation. Keep going until the task is done,
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     // ---------- Home screen ----------
-    private fun buildHomeScreen(): LinearLayout {
-        val screen = LinearLayout(this)
-        screen.orientation = LinearLayout.VERTICAL
+    private fun buildHomeScreen(): View {
+        val screen = FrameLayout(this)
         screen.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+        val avatar = ImageView(this)
+        avatar.setImageResource(R.drawable.avatar)
+        avatar.scaleType = ImageView.ScaleType.CENTER_CROP
+        avatar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        screen.addView(avatar)
+
+        val scrim = View(this)
+        scrim.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.TRANSPARENT, Color.parseColor("#9905080E"), Color.parseColor("#F205080E"))
+        )
+        scrim.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)).apply { gravity = Gravity.BOTTOM }
+        screen.addView(scrim)
+
+        val content = LinearLayout(this)
+        content.orientation = LinearLayout.VERTICAL
+        content.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(16), dp(14), dp(16), dp(6))
+        top.setPadding(dp(16), dp(18), dp(16), dp(6))
 
-        val gear = TextView(this)
-        gear.text = "⚙"
-        gear.textSize = 20f
-        gear.setTextColor(textDim)
-        gear.gravity = Gravity.CENTER
-        gear.background = oval(surface, stroke, dp(1))
-        gear.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-        gear.setOnClickListener { showSettingsScreen() }
-        top.addView(gear)
+        val menuBtn = TextView(this)
+        menuBtn.text = "☰"
+        menuBtn.textSize = 22f
+        menuBtn.setTextColor(Color.WHITE)
+        menuBtn.gravity = Gravity.CENTER
+        menuBtn.background = oval(Color.parseColor("#5505080E"), Color.parseColor("#55FFFFFF"), dp(1))
+        menuBtn.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        menuBtn.setOnClickListener { showMenu() }
+        top.addView(menuBtn)
 
         val name = TextView(this)
-        name.text = "JARVIS"
-        name.setTextColor(textMain)
+        name.text = (prefs.getString("bot_name", "Jarvis") ?: "Jarvis").uppercase()
+        name.setTextColor(Color.WHITE)
         name.textSize = 20f
         name.letterSpacing = 0.25f
         name.setTypeface(null, Typeface.BOLD)
@@ -198,8 +219,8 @@ After each action you receive an Observation. Keep going until the task is done,
         a11yDot.text = "○"
         a11yDot.textSize = 18f
         a11yDot.gravity = Gravity.CENTER
-        a11yDot.background = oval(surface, stroke, dp(1))
-        a11yDot.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        a11yDot.background = oval(Color.parseColor("#5505080E"), Color.parseColor("#55FFFFFF"), dp(1))
+        a11yDot.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         a11yDot.setOnClickListener {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -208,56 +229,110 @@ After each action you receive an Observation. Keep going until the task is done,
             }
         }
         top.addView(a11yDot)
-        screen.addView(top)
+        content.addView(top)
 
-        val avatar = ImageView(this)
-        avatar.setImageResource(R.drawable.avatar)
-        avatar.scaleType = ImageView.ScaleType.FIT_CENTER
-        avatar.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        screen.addView(avatar)
+        val gap = View(this)
+        gap.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        content.addView(gap)
 
         statusText = TextView(this)
         statusText.text = "Tap the mic to talk"
-        statusText.setTextColor(textDim)
+        statusText.setTextColor(Color.parseColor("#C7D6E3"))
         statusText.textSize = 13f
         statusText.gravity = Gravity.CENTER
-        statusText.setPadding(0, dp(4), 0, dp(10))
-        screen.addView(statusText)
+        statusText.setPadding(0, dp(4), 0, dp(12))
+        content.addView(statusText)
 
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.gravity = Gravity.CENTER
-        bottom.setPadding(0, 0, 0, dp(28))
+        bottom.setPadding(0, 0, 0, dp(34))
 
         val cam = TextView(this)
         cam.text = "📷"
-        cam.textSize = 18f
+        cam.textSize = 20f
         cam.gravity = Gravity.CENTER
-        cam.background = oval(surface, stroke, dp(1))
-        cam.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(20) }
-        cam.setOnClickListener { toast("Camera follow-up coming soon") }
+        cam.background = oval(Color.parseColor("#55FFFFFF"), Color.parseColor("#66FFFFFF"), dp(1))
+        cam.layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(22) }
+        cam.setOnClickListener { toast("Camera coming soon") }
         bottom.addView(cam)
 
         val mic = TextView(this)
         mic.text = "🎤"
-        mic.textSize = 30f
+        mic.textSize = 32f
         mic.gravity = Gravity.CENTER
-        mic.background = oval(Color.parseColor("#16394A"), accent, dp(2))
-        mic.layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
+        mic.background = oval(Color.parseColor("#CC3FD8FF"), Color.WHITE, dp(3))
+        mic.layoutParams = LinearLayout.LayoutParams(dp(88), dp(88))
         mic.setOnClickListener { startListening() }
         bottom.addView(mic)
 
         val chatBtn = TextView(this)
         chatBtn.text = "💬"
-        chatBtn.textSize = 18f
+        chatBtn.textSize = 20f
         chatBtn.gravity = Gravity.CENTER
-        chatBtn.background = oval(surface, stroke, dp(1))
-        chatBtn.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(20) }
+        chatBtn.background = oval(Color.parseColor("#55FFFFFF"), Color.parseColor("#66FFFFFF"), dp(1))
+        chatBtn.layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(22) }
         chatBtn.setOnClickListener { showChatScreen() }
         bottom.addView(chatBtn)
 
-        screen.addView(bottom)
+        content.addView(bottom)
+        screen.addView(content)
         return screen
+    }
+
+    private fun buildMenuPanel(): FrameLayout {
+        val overlay = FrameLayout(this)
+        overlay.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        overlay.setBackgroundColor(Color.parseColor("#CC000000"))
+        overlay.setOnClickListener { hideMenu() }
+
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.setBackgroundColor(Color.parseColor("#0E1A26"))
+        panel.setPadding(dp(22), dp(30), dp(22), dp(20))
+        panel.layoutParams = FrameLayout.LayoutParams(dp(250), ViewGroup.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.START }
+        panel.isClickable = true
+
+        val t = TextView(this)
+        t.text = "MENU"
+        t.setTextColor(accent)
+        t.textSize = 18f
+        t.letterSpacing = 0.2f
+        t.setTypeface(null, Typeface.BOLD)
+        t.setPadding(0, 0, 0, dp(18))
+        panel.addView(t)
+
+        panel.addView(menuItem("💬  Chat") { hideMenu(); showChatScreen() })
+        panel.addView(menuItem("⚙  Settings") { hideMenu(); showSettingsScreen() })
+        panel.addView(menuItem("🧹  Clear chat") {
+            history.clear()
+            chatBox.removeAllViews()
+            addBubble("Chat cleared. Say something!", false)
+            hideMenu()
+            toast("Cleared")
+        })
+        panel.addView(menuItem("✕  Close") { hideMenu() })
+
+        overlay.addView(panel)
+        return overlay
+    }
+
+    private fun menuItem(text: String, onClick: () -> Unit): TextView {
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(textMain)
+        tv.textSize = 16f
+        tv.setPadding(dp(6), dp(16), dp(6), dp(16))
+        tv.setOnClickListener { onClick() }
+        return tv
+    }
+
+    private fun showMenu() {
+        menuPanel.visibility = View.VISIBLE
+    }
+
+    private fun hideMenu() {
+        menuPanel.visibility = View.GONE
     }
 
     // ---------- Chat screen ----------
@@ -354,6 +429,7 @@ After each action you receive an Observation. Keep going until the task is done,
     private fun showChatScreen() {
         homeScreen.visibility = View.GONE
         settingsPanel.visibility = View.GONE
+        menuPanel.visibility = View.GONE
         chatScreen.visibility = View.VISIBLE
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
@@ -361,6 +437,7 @@ After each action you receive an Observation. Keep going until the task is done,
     private fun showHomeScreen() {
         chatScreen.visibility = View.GONE
         settingsPanel.visibility = View.GONE
+        menuPanel.visibility = View.GONE
         homeScreen.visibility = View.VISIBLE
         refreshA11yDot()
     }
@@ -902,6 +979,7 @@ After each action you receive an Observation. Keep going until the task is done,
     }
 
     private fun showSettingsScreen() {
+        menuPanel.visibility = View.GONE
         settingsPanel.visibility = View.VISIBLE
     }
 
